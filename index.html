@@ -1,105 +1,36 @@
-// =====================================================================
-// Automatic reports on extraction robot consumables
-// - Every month: plates, combs and runs of the previous month
-// - In January and July: tip boxes of the past half year
-// =====================================================================
-
-// ----- Settings: fill in your own email address -----
-const MY_EMAIL = "jouw.naam@ugent.be";
-const SHEET_NAME = "Gebruik";
-
-// Column positions in the "Gebruik" tab (A = 0, B = 1, C = 2, ...)
-const COLUMNS = {
-  timestamp: 0,
-  runs: 2,
-  blue: 3,
-  green: 4,
-  yellow: 5,
-  cmtr: 6,
-  deepwell: 7,
-  combs: 8,
-  elution: 9
-};
-
-// Tip boxes are asked PER RUN, so they are multiplied by the number of runs
-const TIP_NAMES = ["blue", "green", "yellow"];
-
-const MONTH_NAMES = ["januari", "februari", "maart", "april", "mei", "juni",
-                     "juli", "augustus", "september", "oktober", "november", "december"];
-
-
-// This is the function the monthly trigger runs.
-function sendMonthlyReport() {
-  sendReports(new Date());
-}
-
-// Use this to test: it pretends today is 15 January 2027,
-// so you receive both the monthly and the half-year email.
-function testReports() {
-  sendReports(new Date(2027, 0, 15));
-}
-
-
-function sendReports(today) {
-  const thisMonthStart = new Date(today.getFullYear(), today.getMonth(), 1);
-  const lastMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-
-  // 1. Monthly email: plates, combs and runs of last month
-  const month = sumUsage(lastMonthStart, thisMonthStart);
-  const monthName = MONTH_NAMES[lastMonthStart.getMonth()] + " " + lastMonthStart.getFullYear();
-
-  const monthBody =
-    "Verbruik extractierobot in " + monthName + "\n\n" +
-    "Aantal antwoorden: " + month.answers + "\n" +
-    "Aantal extractieruns: " + month.runs + "\n\n" +
-    "Elutieplaten: " + month.elution + "\n" +
-    "CMTR-platen: " + month.cmtr + "\n" +
-    "Deepwell-platen: " + month.deepwell + "\n" +
-    "Kammen: " + month.combs + "\n";
-
-  MailApp.sendEmail(MY_EMAIL, "Verbruik extractierobot " + monthName, monthBody);
-
-  // 2. Half-year email: tip boxes (only in January and July)
-  if (today.getMonth() === 0 || today.getMonth() === 6) {
-    const halfYearStart = new Date(today.getFullYear(), today.getMonth() - 6, 1);
-    const halfYear = sumUsage(halfYearStart, thisMonthStart);
-    const periodName =
-      MONTH_NAMES[halfYearStart.getMonth()] + " " + halfYearStart.getFullYear() + " – " +
-      MONTH_NAMES[lastMonthStart.getMonth()] + " " + lastMonthStart.getFullYear();
-
-    const halfYearBody =
-      "Verbruikte tipdozen extractierobot, " + periodName + "\n\n" +
-      "Blauwe tipdozen (1000 µL): " + halfYear.blue + "\n" +
-      "Groene tipdozen (200 µL): " + halfYear.green + "\n" +
-      "Gele tipdozen (100 µL): " + halfYear.yellow + "\n";
-
-    MailApp.sendEmail(MY_EMAIL, "Tipdozen extractierobot " + periodName, halfYearBody);
-  }
-}
-
-
-// Adds up all answers about the months from startDate up to (not including) endDate.
-// An answer sent in a given month is about the month before.
-function sumUsage(startDate, endDate) {
-  const rows = SpreadsheetApp.getActive().getSheetByName(SHEET_NAME).getDataRange().getValues();
-  const totals = { answers: 0, runs: 0, blue: 0, green: 0, yellow: 0,
-                   elution: 0, cmtr: 0, deepwell: 0, combs: 0 };
-
-  for (let i = 1; i < rows.length; i++) {
-    const answeredOn = rows[i][COLUMNS.timestamp];
-    if (!(answeredOn instanceof Date)) continue;
-
-    const usageMonth = new Date(answeredOn.getFullYear(), answeredOn.getMonth() - 1, 1);
-    if (usageMonth >= startDate && usageMonth < endDate) {
-      const runs = Number(rows[i][COLUMNS.runs]) || 0;
-      totals.answers += 1;
-      for (const name in totals) {
-        if (name === "answers") continue;
-        let amount = Number(rows[i][COLUMNS[name]]) || 0;
-        if (TIP_NAMES.includes(name)) amount = amount * runs;
-        totals[name] += amount;
-      }
-    }
-  }
-  return totals;
-}
+<table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fbf5f0; padding:28px 0; font-family:Poppins, Segoe UI, Arial, sans-serif;">
+<tr>
+<td align="center">
+<table width="560" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff; border-radius:14px; border:1px solid #f1e2d8;">
+<tr>
+<td style="background-color:#fbe3d6; padding:26px 30px 22px;">
+<p style="margin:0; font-size:30px; line-height:1;">&#129302;</p>
+<p style="margin:10px 0 0; color:#52765a; font-size:21px; font-weight:bold;">Monthly robot check-in</p>
+<p style="margin:4px 0 0; color:#8a5a45; font-size:14px;">Our extraction robot can&#39;t count its own tip boxes. Yet.</p>
+</td>
+</tr>
+<tr>
+<td style="padding:26px 30px 6px; color:#434135; font-size:15px; line-height:1.6;">
+<p style="margin:0 0 14px;">Hi all,</p>
+<p style="margin:0 0 14px;">Did you keep the robot busy last month? Then please tell us what it ate. The form takes one minute, which is a lot quicker than a robot run.</p>
+</td>
+</tr>
+<tr>
+<td align="center" style="padding:8px 30px 24px;">
+<a href="https://forms.gle/CpxP9oXyjdKw2bP66" style="display:inline-block; background-color:#e7653c; color:#ffffff; text-decoration:none; font-size:15px; font-weight:bold; padding:13px 30px; border-radius:999px;">Report my robot runs</a>
+</td>
+</tr>
+<tr>
+<td style="padding:0 30px 28px; color:#434135; font-size:15px; line-height:1.6;">
+<p style="margin:0 0 14px;">Please answer <b>before the 10th</b>, so we order plates before the robot goes hungry.</p>
+<p style="margin:0 0 14px; color:#8a8577; font-size:13px;">Didn&#39;t use the robot last month? Then you can ignore this email. The robot won&#39;t take it personally.</p>
+<p style="margin:0;">Thank you!<br>Lisa</p>
+</td>
+</tr>
+<tr>
+<td style="background-color:#eaf1eb; padding:10px 30px; color:#52765a; font-size:12px;">MiCoS &middot; Micro2Soil lab &middot; Ghent University</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
