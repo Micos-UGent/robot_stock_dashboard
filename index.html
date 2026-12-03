@@ -92,6 +92,13 @@
   .table-scroll { overflow-x: auto; margin-top: 12px; }
   .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: baseline; }
   .status { font-weight: 600; }
+  th.total, td.total { background: var(--soft-green); color: var(--micos-green); font-weight: 600; }
+  .section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .period { font-size: 0.8rem; color: var(--text-secondary); }
+  .period select {
+    font-family: inherit; font-size: 0.85rem; color: var(--text-primary);
+    margin-left: 6px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--peach);
+  }
   .status.ok { color: var(--micos-green); }
   .status.low { color: var(--status-critical); }
 
@@ -131,8 +138,15 @@
   <div class="tiles" id="tiles"></div>
 
   <section class="card">
-    <h2>Current stock</h2>
-    <p class="note">Stock = starting stock + deliveries − everything reported as used.</p>
+    <div class="section-head">
+      <div>
+        <h2>Use per half year and current stock</h2>
+        <p class="note">In stock = starting stock + deliveries − everything reported as used. A dash means no answers yet for that month.</p>
+      </div>
+      <label class="period">Period
+        <select id="half-year"></select>
+      </label>
+    </div>
     <div class="table-scroll"><table id="stock-table"></table></div>
   </section>
 
@@ -365,36 +379,90 @@ function drawWarnings(result) {
 function drawTiles(result) {
   const lastMonth = result.monthKeys[result.monthKeys.length - 1];
   const m = lastMonth ? result.months[lastMonth] : null;
-  const tipBoxes = m ? TIP_ITEMS.reduce((s, item) => s + m[item.id], 0) : 0;
-  const lowCount = result.stock.filter(s => s.isLow).length;
   const label = lastMonth ? monthLabel(lastMonth) : "–";
   document.getElementById("tiles").innerHTML = `
-    <div class="tile"><div class="label">Extraction runs in ${label}</div><div class="value">${m ? formatNumber(m.runs) : "–"}</div></div>
-    <div class="tile"><div class="label">Tip boxes used in ${label}</div><div class="value">${m ? formatNumber(tipBoxes) : "–"}</div></div>
     <div class="tile"><div class="label">Answers received for ${label}</div><div class="value">${m ? formatNumber(m.reports) : "–"}</div></div>
-    <div class="tile"><div class="label">Items low on stock</div><div class="value">${formatNumber(lowCount)}</div></div>`;
+    <div class="tile"><div class="label">Extraction runs in ${label}</div><div class="value">${m ? formatNumber(m.runs) : "–"}</div></div>
+    <div class="tile"><div class="label">Blue tip boxes used in ${label}</div><div class="value">${m ? formatNumber(m.blue) : "–"}</div></div>`;
+}
+
+// Half years run from January to June and from July to December.
+function halfYearStartOf(monthKey) {
+  const [year, month] = monthKey.split("-").map(Number);
+  return year + "-" + (month <= 6 ? "01" : "07");
+}
+
+function halfYearMonths(startKey) {
+  const [year, month] = startKey.split("-").map(Number);
+  const keys = [];
+  for (let i = 0; i < 6; i++) keys.push(year + "-" + String(month + i).padStart(2, "0"));
+  return keys;
+}
+
+function halfYearLabel(startKey) {
+  const keys = halfYearMonths(startKey);
+  return shortMonth(keys[0]) + " – " + shortMonth(keys[5]) + " " + startKey.slice(0, 4);
+}
+
+function shortMonth(monthKey) {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString("en-GB", { month: "short" });
+}
+
+// The half year that contains last month (so in January you see July – December)
+function defaultHalfYear() {
+  const today = new Date();
+  const lastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  return halfYearStartOf(lastMonth.getFullYear() + "-" + String(lastMonth.getMonth() + 1).padStart(2, "0"));
+}
+
+function statusCell(s) {
+  if (s.item.stockElsewhere) return `<td class="note">${STOCK_ELSEWHERE_TEXT}</td>`;
+  if (s.current <= 0) return '<td class="status low">⛔ Out of stock</td>';
+  if (s.isLow) return '<td class="status low">⚠ Order now</td>';
+  return '<td class="status ok">✓ OK</td>';
 }
 
 function drawStockTable(result) {
-  const rows = result.stock.map(s => s.item.stockElsewhere ? `
-    <tr>
-      <td><span class="swatch" style="background:${s.item.colour}"></span>${s.item.name}</td>
-      <td>NA</td>
-      <td>NA</td>
-      <td>${s.averagePerMonth ? s.averagePerMonth.toFixed(1).replace(".", ",") : "0"}</td>
-      <td>NA</td>
-      <td class="note">${STOCK_ELSEWHERE_TEXT}</td>
-    </tr>` : `
-    <tr>
-      <td>${s.item.colour ? `<span class="swatch" style="background:${s.item.colour}"></span>` : ""}${s.item.name}</td>
-      <td>${formatNumber(s.current)}</td>
-      <td>${formatNumber(s.minimum)}</td>
-      <td>${s.averagePerMonth ? s.averagePerMonth.toFixed(1).replace(".", ",") : "0"}</td>
-      <td>${s.monthsLeft === null ? "–" : s.monthsLeft.toFixed(1).replace(".", ",")}</td>
-      <td class="status ${s.isLow ? "low" : "ok"}">${s.isLow ? "⚠ Order now" : "✓ OK"}</td>
-    </tr>`).join("");
-  document.getElementById("stock-table").innerHTML = `
-    <tr><th>Consumable</th><th>In stock</th><th>Minimum</th><th>Used per month (avg. last 3)</th><th>Months left</th><th>Status</th></tr>${rows}`;
+  const select = document.getElementById("half-year");
+  const chosen = select.value || defaultHalfYear();
+
+  // Fill the half-year menu once
+  if (!select.options.length) {
+    const starts = new Set(result.monthKeys.map(halfYearStartOf));
+    starts.add(defaultHalfYear());
+    [...starts].sort().reverse().forEach(start => {
+      const option = document.createElement("option");
+      option.value = start;
+      option.textContent = halfYearLabel(start);
+      select.appendChild(option);
+    });
+    select.value = chosen;
+    select.addEventListener("change", () => drawStockTable(result));
+  }
+
+  const months = halfYearMonths(chosen);
+  const usedIn = (key, item) => result.months[key] ? result.months[key][item.id] : 0;
+
+  const header = "<tr><th>Consumable</th>" +
+    months.map(key => `<th>${shortMonth(key)}</th>`).join("") +
+    `<th class="total">Total ${halfYearLabel(chosen)}</th><th>Minimum</th><th>In stock</th><th>Status</th></tr>`;
+
+  const rows = result.stock.map(s => {
+    const monthCells = months.map(key => `<td>${result.months[key] ? formatNumber(usedIn(key, s.item)) : "–"}</td>`).join("");
+    const total = months.reduce((sum, key) => sum + usedIn(key, s.item), 0);
+    const swatch = s.item.colour ? `<span class="swatch" style="background:${s.item.colour}"></span>` : "";
+    return `<tr>
+      <td>${swatch}${s.item.name}</td>
+      ${monthCells}
+      <td class="total">${formatNumber(total)}</td>
+      <td>${s.item.stockElsewhere ? "NA" : formatNumber(s.minimum)}</td>
+      <td>${s.item.stockElsewhere ? "NA" : formatNumber(s.current)}</td>
+      ${statusCell(s)}
+    </tr>`;
+  }).join("");
+
+  document.getElementById("stock-table").innerHTML = header + rows;
 }
 
 function drawMonthTable(result) {
