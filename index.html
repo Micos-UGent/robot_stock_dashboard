@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Extraction robot consumables</title>
+<style>
+  /* ---------- Colours (light and dark mode) ---------- */
+  :root {
+    color-scheme: light;
+    --surface: #ffffff;
+    --page: #f6f6f4;
+    --border: #e4e4e0;
+    --grid: #ececea;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --tip-blue: #257de0;
+    --tip-green: #008a17;
+    --tip-yellow: #f2a600;
+    --status-good: #0aac23;
+    --status-good-text: #006c10;
+    --status-critical: #dc3c3d;
+    --status-critical-bg: #fdeeee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface: #191919;
+      --page: #111111;
+      --border: #2e2e2e;
+      --grid: #2a2a2a;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --tip-blue: #338ced;
+      --tip-green: #0aac23;
+      --tip-yellow: #d28e05;
+      --status-good-text: #4cd264;
+      --status-critical-bg: #3a1c1c;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--page);
+    color: var(--text-primary);
+    line-height: 1.45;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 0 0 4px; }
+  .subtitle, .note { color: var(--text-secondary); font-size: 0.9rem; margin: 0; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    margin-top: 20px;
+  }
+  .badge {
+    display: inline-block; font-size: 0.75rem; font-weight: 600;
+    padding: 2px 8px; border-radius: 999px; margin-left: 8px; vertical-align: middle;
+    background: var(--grid); color: var(--text-secondary);
+  }
+
+  /* Warning banner */
+  .alert {
+    background: var(--status-critical-bg);
+    border: 1px solid var(--status-critical);
+    border-radius: 12px; padding: 14px 18px; margin-top: 20px;
+  }
+  .alert strong { color: var(--status-critical); }
+  .alert ul { margin: 6px 0 0; padding-left: 20px; }
+  .all-ok { color: var(--status-good-text); font-weight: 600; margin-top: 20px; }
+
+  /* Headline numbers */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 20px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .tile .label { color: var(--text-secondary); font-size: 0.85rem; }
+  .tile .value { font-size: 2rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+  /* Stock table */
+  table { width: 100%; border-collapse: collapse; font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 0.8rem; }
+  .table-scroll { overflow-x: auto; margin-top: 12px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; vertical-align: baseline; }
+  .status { font-weight: 600; }
+  .status.ok { color: var(--status-good-text); }
+  .status.low { color: var(--status-critical); }
+
+  /* Chart */
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin: 12px 0 4px; font-size: 0.85rem; color: var(--text-secondary); }
+  .chart-wrap { position: relative; }
+  svg text { fill: var(--text-secondary); font-size: 11px; font-family: inherit; }
+  .tooltip {
+    position: absolute; pointer-events: none; display: none;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font-size: 0.82rem; box-shadow: 0 4px 14px rgba(0,0,0,0.12); white-space: nowrap;
+  }
+  .error { color: var(--status-critical); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+
+  <h1>Extraction robot consumables <span id="data-badge" class="badge"></span></h1>
+  <p class="subtitle" id="loaded-at">Loading data…</p>
+
+  <div id="warnings"></div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section class="card">
+    <h2>Current stock</h2>
+    <p class="note">Stock = starting stock + deliveries − everything reported as used.</p>
+    <div class="table-scroll"><table id="stock-table"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Tip boxes used per month</h2>
+    <div class="legend" id="legend"></div>
+    <div class="chart-wrap">
+      <svg id="tip-chart" width="100%" height="280" role="img" aria-label="Tip boxes used per month, by colour"></svg>
+      <div class="tooltip" id="tooltip"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Monthly overview (all consumables)</h2>
+    <div class="table-scroll"><table id="month-table"></table></div>
+  </section>
+
+</main>
+
+<script>
+/* =====================================================================
+   SETTINGS: this is the only part you need to change.
+   Paste the three "Publish to web" CSV links from your Google Sheet
+   between the quotes. As long as they are empty, the page shows
+   example data.
+   ===================================================================== */
+const USAGE_CSV_LINK      = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRuKBYEW8tWC5tMp6zn0cUdIT2Y071vUtV4CH50PpIOsVQV_29qg_tM09-pmUeu92-lmp5M3td9YZwe/pub?gid=1370016061&single=true&output=csv";   // tab "Gebruik"
+const DELIVERIES_CSV_LINK = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRuKBYEW8tWC5tMp6zn0cUdIT2Y071vUtV4CH50PpIOsVQV_29qg_tM09-pmUeu92-lmp5M3td9YZwe/pub?gid=598477202&single=true&output=csv";   // tab "Leveringen"
+const STOCK_CSV_LINK      = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRuKBYEW8tWC5tMp6zn0cUdIT2Y071vUtV4CH50PpIOsVQV_29qg_tM09-pmUeu92-lmp5M3td9YZwe/pub?gid=1809564791&single=true&output=csv";   // tab "Startvoorraad"
+
+// The monthly email goes out at the start of a month and asks about the
+// month before. So an answer sent in March counts for February.
+const ANSWERS_ARE_ABOUT_PREVIOUS_MONTH = true;
+
+/* =====================================================================
+   The consumables. "keywords" are words (Dutch or English) that appear
+   in the matching form question and column heading, so the page can
+   find the right column.
+   ===================================================================== */
+const ITEMS = [
+  { id: "blue",     name: "Blue tip boxes (1000 µL)", short: "Blue", keywords: ["blue", "blauw"], stockElsewhere: true, colour: "var(--tip-blue)" },
+  { id: "green",    name: "Green tip boxes (200 µL)", short: "Green", keywords: ["green", "groen"], stockElsewhere: true, colour: "var(--tip-green)" },
+  { id: "yellow",   name: "Yellow tip boxes (100 µL)", short: "Yellow", keywords: ["yellow", "geel", "gele"], stockElsewhere: true, colour: "var(--tip-yellow)" },
+  { id: "elution",  name: "Elution plates", short: "Elution", keywords: ["elution", "elutie"],  colour: null },
+  { id: "cmtr",     name: "CMTR plates", short: "CMTR", keywords: ["cmtr"],     colour: null },
+  { id: "deepwell", name: "Deepwell plates", short: "Deepwell", keywords: ["deepwell"], colour: null },
+  { id: "comb",     name: "Combs", short: "Combs", keywords: ["comb", "kam"],     colour: null }
+];
+const TIP_ITEMS = ITEMS.slice(0, 3);
+const STOCK_ELSEWHERE_TEXT = "Stock kept by CEMOFE lab";
+const RUNS_KEYWORDS = ["runs"];
+
+/* ---------------------------------------------------------------------
+   Reading CSV files
+   --------------------------------------------------------------------- */
+function parseCsv(text) {
+  const rows = [];
+  let row = [], field = "", inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') { inQuotes = false; }
+      else { field += c; }
+    } else if (c === '"') { inQuotes = true; }
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); rows.push(row); row = []; field = "";
+    } else { field += c; }
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(cell => cell.trim() !== ""));
+}
+
+async function loadCsv(link) {
+  const response = await fetch(link, { cache: "no-store" });
+  if (!response.ok) throw new Error("Could not load " + link);
+  return parseCsv(await response.text());
+}
+
+function containsKeyword(text, keywords) {
+  const cleanText = (text || "").toLowerCase().replace(/\s/g, "");
+  return keywords.some(keyword => cleanText.includes(keyword));
+}
+
+function findColumn(headerRow, keywords) {
+  return headerRow.findIndex(h => containsKeyword(h, keywords));
+}
+
+function toNumber(value) {
+  const number = parseFloat(String(value || "").replace(",", "."));
+  return isNaN(number) ? 0 : number;
+}
+
+// Turns a Google timestamp ("3/12/2026 15:04:00", "3-12-2026 ..." or "2026-12-03 ...") into "2026-12"
+function monthOf(timestamp) {
+  let year, month;
+  let match = timestamp.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (match) { year = +match[1]; month = +match[2]; }
+  else {
+    match = timestamp.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);
+    if (!match) return null;
+    year = +match[3]; month = +match[2];
+  }
+  if (ANSWERS_ARE_ABOUT_PREVIOUS_MONTH) {
+    month = month - 1;
+    if (month === 0) { month = 12; year = year - 1; }
+  }
+  return year + "-" + String(month).padStart(2, "0");
+}
+
+function monthLabel(monthKey) {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "numeric" });
+}
+
+function formatNumber(value) {
+  return Math.round(value).toLocaleString("nl-BE");
+}
+
+/* ---------------------------------------------------------------------
+   Example data (only used while the links above are empty)
+   --------------------------------------------------------------------- */
+function exampleData() {
+  const header = ["Timestamp", "Did you do any DNA extraction on the robot last month?",
+    "How many extraction runs?", "Blue tip boxes (1000 µL) used", "Green tip boxes (200 µL) used",
+    "Yellow tip boxes (100 µL) used", "Elution plates used", "CMTR plates used",
+    "Deepwell plates used", "Combs used"];
+  const usage = [header];
+  const today = new Date();
+  let seed = 7;
+  const random = (low, high) => { seed = (seed * 9301 + 49297) % 233280; return low + Math.floor(seed / 233280 * (high - low + 1)); };
+  for (let monthsAgo = 11; monthsAgo >= 0; monthsAgo--) {
+    const sentOn = new Date(today.getFullYear(), today.getMonth() - monthsAgo, 2);
+    const stamp = String(sentOn.getDate()).padStart(2, "0") + "/" + String(sentOn.getMonth() + 1).padStart(2, "0") + "/" + sentOn.getFullYear() + " 10:00:00";
+    for (let person = 0; person < 3; person++) {
+      if (random(0, 3) === 0) { usage.push([stamp, "No", "", "", "", "", "", "", "", ""]); continue; }
+      const runs = random(1, 4);
+      usage.push([stamp, "Yes", runs, random(1, 3) * runs, random(1, 2) * runs, random(0, 2), runs, runs * random(1, 2), runs, runs]);
+    }
+  }
+  const deliveries = [
+    ["Date", "Blue tip boxes (1000 µL)", "Green tip boxes (200 µL)", "Yellow tip boxes (100 µL)", "Elution plates", "CMTR plates", "Deepwell plates", "Combs"],
+    ["15/03/2026", "100", "60", "", "40", "50", "40", "40"],
+    ["10/07/2026", "100", "", "40", "", "50", "", ""],
+    ["20/10/2026", "", "60", "", "40", "", "40", "40"]
+  ];
+  const stock = [
+    ["Item", "Starting stock", "Minimum"],
+    ["Blue tip boxes (1000 µL)", "40", "30"],
+    ["Green tip boxes (200 µL)", "50", "20"],
+    ["Yellow tip boxes (100 µL)", "20", "10"],
+    ["Elution plates", "30", "10"],
+    ["CMTR plates", "10", "15"],
+    ["Deepwell plates", "30", "10"],
+    ["Combs", "20", "10"]
+  ];
+  return { usage, deliveries, stock };
+}
+
+/* ---------------------------------------------------------------------
+   Calculations
+   --------------------------------------------------------------------- */
+function calculate(data) {
+  // 1. Usage per month
+  const usageHeader = data.usage[0];
+  const runsColumn = findColumn(usageHeader, RUNS_KEYWORDS);
+  const months = {};
+  data.usage.slice(1).forEach(row => {
+    const month = monthOf(row[0] || "");
+    if (!month) return;
+    if (!months[month]) {
+      months[month] = { reports: 0, runs: 0 };
+      ITEMS.forEach(item => months[month][item.id] = 0);
+    }
+    months[month].reports += 1;
+    months[month].runs += toNumber(row[runsColumn]);
+    ITEMS.forEach(item => {
+      const column = findColumn(usageHeader, item.keywords);
+      if (column >= 0) months[month][item.id] += toNumber(row[column]);
+    });
+  });
+  const monthKeys = Object.keys(months).sort();
+
+  // 2. Stock per item
+  const deliveriesHeader = data.deliveries[0] || [];
+  const stockRows = data.stock.slice(1);
+  const stock = ITEMS.map(item => {
+    const settingsRow = stockRows.find(r => containsKeyword(r[0], item.keywords)) || [];
+    const startingStock = toNumber(settingsRow[1]);
+    const minimum = toNumber(settingsRow[2]);
+    const deliveryColumn = findColumn(deliveriesHeader, item.keywords);
+    const delivered = deliveryColumn < 0 ? 0 :
+      data.deliveries.slice(1).reduce((sum, r) => sum + toNumber(r[deliveryColumn]), 0);
+    const used = monthKeys.reduce((sum, m) => sum + months[m][item.id], 0);
+    const current = startingStock + delivered - used;
+    const lastThree = monthKeys.slice(-3);
+    const averagePerMonth = lastThree.length ? lastThree.reduce((s, m) => s + months[m][item.id], 0) / lastThree.length : 0;
+    const monthsLeft = averagePerMonth > 0 ? Math.max(current, 0) / averagePerMonth : null;
+    return { item, startingStock, minimum, delivered, used, current, averagePerMonth, monthsLeft, isLow: !item.stockElsewhere && current <= minimum };
+  });
+
+  return { months, monthKeys, stock };
+}
+
+/* ---------------------------------------------------------------------
+   Drawing the page
+   --------------------------------------------------------------------- */
+function drawWarnings(result) {
+  const low = result.stock.filter(s => s.isLow);
+  const box = document.getElementById("warnings");
+  if (low.length === 0) {
+    box.innerHTML = '<p class="all-ok">✓ All consumables are above their minimum stock.</p>';
+    return;
+  }
+  box.innerHTML = '<div class="alert"><strong>⚠ Stock is low, time to order:</strong><ul>' +
+    low.map(s => `<li>${s.item.name}: ${formatNumber(s.current)} left (minimum ${formatNumber(s.minimum)})</li>`).join("") +
+    "</ul></div>";
+}
+
+function drawTiles(result) {
+  const lastMonth = result.monthKeys[result.monthKeys.length - 1];
+  const m = lastMonth ? result.months[lastMonth] : null;
+  const tipBoxes = m ? TIP_ITEMS.reduce((s, item) => s + m[item.id], 0) : 0;
+  const lowCount = result.stock.filter(s => s.isLow).length;
+  const label = lastMonth ? monthLabel(lastMonth) : "–";
+  document.getElementById("tiles").innerHTML = `
+    <div class="tile"><div class="label">Extraction runs in ${label}</div><div class="value">${m ? formatNumber(m.runs) : "–"}</div></div>
+    <div class="tile"><div class="label">Tip boxes used in ${label}</div><div class="value">${m ? formatNumber(tipBoxes) : "–"}</div></div>
+    <div class="tile"><div class="label">Answers received for ${label}</div><div class="value">${m ? formatNumber(m.reports) : "–"}</div></div>
+    <div class="tile"><div class="label">Items low on stock</div><div class="value">${formatNumber(lowCount)}</div></div>`;
+}
+
+function drawStockTable(result) {
+  const rows = result.stock.map(s => s.item.stockElsewhere ? `
+    <tr>
+      <td><span class="swatch" style="background:${s.item.colour}"></span>${s.item.name}</td>
+      <td>NA</td>
+      <td>NA</td>
+      <td>${s.averagePerMonth ? s.averagePerMonth.toFixed(1).replace(".", ",") : "0"}</td>
+      <td>NA</td>
+      <td class="note">${STOCK_ELSEWHERE_TEXT}</td>
+    </tr>` : `
+    <tr>
+      <td>${s.item.colour ? `<span class="swatch" style="background:${s.item.colour}"></span>` : ""}${s.item.name}</td>
+      <td>${formatNumber(s.current)}</td>
+      <td>${formatNumber(s.minimum)}</td>
+      <td>${s.averagePerMonth ? s.averagePerMonth.toFixed(1).replace(".", ",") : "0"}</td>
+      <td>${s.monthsLeft === null ? "–" : s.monthsLeft.toFixed(1).replace(".", ",")}</td>
+      <td class="status ${s.isLow ? "low" : "ok"}">${s.isLow ? "⚠ Order now" : "✓ OK"}</td>
+    </tr>`).join("");
+  document.getElementById("stock-table").innerHTML = `
+    <tr><th>Consumable</th><th>In stock</th><th>Minimum</th><th>Used per month (avg. last 3)</th><th>Months left</th><th>Status</th></tr>${rows}`;
+}
+
+function drawMonthTable(result) {
+  const header = "<tr><th>Month</th><th>Answers</th><th>Runs</th>" + ITEMS.map(i => `<th>${i.short}</th>`).join("") + "</tr>";
+  const rows = result.monthKeys.slice().reverse().map(key => {
+    const m = result.months[key];
+    return `<tr><td>${monthLabel(key)}</td><td>${formatNumber(m.reports)}</td><td>${formatNumber(m.runs)}</td>` +
+      ITEMS.map(i => `<td>${formatNumber(m[i.id])}</td>`).join("") + "</tr>";
+  }).join("");
+  document.getElementById("month-table").innerHTML = header + rows;
+}
+
+function drawTipChart(result) {
+  const svg = document.getElementById("tip-chart");
+  const tooltip = document.getElementById("tooltip");
+  const keys = result.monthKeys.slice(-12);
+  document.getElementById("legend").innerHTML = TIP_ITEMS.map(i =>
+    `<span><span class="swatch" style="background:${i.colour}"></span>${i.name}</span>`).join("");
+
+  const width = svg.clientWidth || 900, height = 280;
+  const left = 36, right = 8, top = 16, bottom = 28;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+  const maxValue = Math.max(1, ...keys.flatMap(k => TIP_ITEMS.map(i => result.months[k][i.id])));
+  const step = Math.max(1, Math.ceil(maxValue / 4));
+  const axisMax = step * 4;
+  const y = value => top + plotHeight - (value / axisMax) * plotHeight;
+
+  let html = "";
+  for (let tick = 0; tick <= axisMax; tick += step) {
+    html += `<line x1="${left}" x2="${width - right}" y1="${y(tick)}" y2="${y(tick)}" stroke="var(--grid)" />`;
+    html += `<text x="${left - 6}" y="${y(tick) + 4}" text-anchor="end">${tick}</text>`;
+  }
+
+  const groupWidth = plotWidth / Math.max(keys.length, 1);
+  const barWidth = Math.min(18, (groupWidth * 0.7 - 4) / 3);
+  keys.forEach((key, index) => {
+    const groupStart = left + index * groupWidth + (groupWidth - (barWidth * 3 + 4)) / 2;
+    TIP_ITEMS.forEach((item, n) => {
+      const value = result.months[key][item.id];
+      const x = groupStart + n * (barWidth + 2);
+      const barTop = y(value), base = y(0);
+      const r = Math.min(4, barWidth / 2, base - barTop);
+      const path = value > 0
+        ? `M${x},${base} V${barTop + r} Q${x},${barTop} ${x + r},${barTop} H${x + barWidth - r} Q${x + barWidth},${barTop} ${x + barWidth},${barTop + r} V${base} Z`
+        : "";
+      html += `<path d="${path}" fill="${item.colour}" />`;
+      html += `<rect x="${x - 1}" y="${top}" width="${barWidth + 2}" height="${plotHeight}" fill="transparent"
+                 data-tip="${monthLabel(key)}<br><b>${item.name}</b>: ${formatNumber(value)}" />`;
+    });
+    html += `<text x="${left + index * groupWidth + groupWidth / 2}" y="${height - 8}" text-anchor="middle">${monthLabel(key)}</text>`;
+  });
+  svg.innerHTML = html;
+
+  svg.querySelectorAll("rect[data-tip]").forEach(target => {
+    target.addEventListener("mousemove", event => {
+      const box = svg.parentElement.getBoundingClientRect();
+      tooltip.innerHTML = target.dataset.tip;
+      tooltip.style.display = "block";
+      const x = Math.min(event.clientX - box.left + 12, box.width - tooltip.offsetWidth - 4);
+      tooltip.style.left = x + "px";
+      tooltip.style.top = (event.clientY - box.top - 40) + "px";
+    });
+    target.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+  });
+}
+
+/* ---------------------------------------------------------------------
+   Start
+   --------------------------------------------------------------------- */
+async function start() {
+  const usingExample = !USAGE_CSV_LINK || !DELIVERIES_CSV_LINK || !STOCK_CSV_LINK;
+  let data;
+  try {
+    data = usingExample ? exampleData() : {
+      usage: await loadCsv(USAGE_CSV_LINK),
+      deliveries: await loadCsv(DELIVERIES_CSV_LINK),
+      stock: await loadCsv(STOCK_CSV_LINK)
+    };
+  } catch (error) {
+    document.getElementById("loaded-at").innerHTML =
+      '<span class="error">Could not load the Google Sheet. Check the three links at the top of index.html.</span>';
+    return;
+  }
+  document.getElementById("data-badge").textContent = usingExample ? "Example data" : "";
+  document.getElementById("data-badge").style.display = usingExample ? "inline-block" : "none";
+  document.getElementById("loaded-at").textContent =
+    "Data loaded on " + new Date().toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" });
+
+  const result = calculate(data);
+  drawWarnings(result);
+  drawTiles(result);
+  drawStockTable(result);
+  drawTipChart(result);
+  drawMonthTable(result);
+  window.addEventListener("resize", () => drawTipChart(result));
+}
+start();
+</script>
+</body>
+</html>
